@@ -15,6 +15,7 @@ struct Note {
     std::uint8_t instrument = 0;
     std::uint8_t pan = 64;
     std::uint8_t volume = 100;
+    bool percussion = false;
 };
 
 struct AudioClip {

@@ -159,6 +159,55 @@ double waveform(double phase, std::uint8_t instrument, double elapsed) {
     return sine;
 }
 
+double leadWave(double phase, double frequency, bool square) {
+    double output = 0.0;
+    double weight = 0.0;
+    for (int harmonic = 1; harmonic <= 15 && harmonic * frequency < kSampleRate / 2.0;
+         ++harmonic) {
+        if (square && harmonic % 2 == 0) continue;
+        const double amplitude = 1.0 / harmonic;
+        output += amplitude * std::sin(phase * harmonic);
+        weight += amplitude;
+    }
+    return weight > 0.0 ? output / weight : 0.0;
+}
+
+double instrumentWave(double phase, double frequency, std::uint8_t instrument, double elapsed) {
+    switch (instrument) {
+    case 38: return 0.65 * std::sin(phase) +
+                    0.35 * leadWave(phase, frequency, false) * std::exp(-elapsed * 5.0);
+    case 80: return leadWave(phase, frequency, true);
+    case 81: return leadWave(phase, frequency, false);
+    case 87: return 0.6 * leadWave(phase, frequency, false) + 0.4 * std::sin(phase * 0.5);
+    case 90: return 0.6 * std::sin(phase) +
+                    0.4 * leadWave(phase, frequency, true);
+    default: return waveform(phase, instrument, elapsed);
+    }
+}
+
+double percussionWave(std::uint8_t key, double elapsed, std::uint32_t& random,
+                      double& previousNoise) {
+    random ^= random << 13;
+    random ^= random >> 17;
+    random ^= random << 5;
+    const double noise = static_cast<double>(random) / 2147483648.0 - 1.0;
+    const double highNoise = (noise - previousNoise) * 0.5;
+    previousNoise = noise;
+    if (key == 35 || key == 36) {
+        const double phase = 2.0 * kPi * (55.0 * elapsed + 35.0 * (1.0 - std::exp(-elapsed * 30.0)) / 30.0);
+        return 0.85 * std::sin(phase) * std::exp(-elapsed * 14.0) +
+               0.15 * noise * std::exp(-elapsed * 80.0);
+    }
+    if (key == 38 || key == 40) {
+        return (0.65 * noise + 0.35 * std::sin(2.0 * kPi * 180.0 * elapsed)) *
+               std::exp(-elapsed * 16.0);
+    }
+    if (key == 42 || key == 44 || key == 46) {
+        return highNoise * std::exp(-elapsed * (key == 46 ? 12.0 : 38.0));
+    }
+    return highNoise * std::exp(-elapsed * 12.0);
+}
+
 void put16(std::vector<std::uint8_t>& out, std::uint16_t value) {
     out.push_back(static_cast<std::uint8_t>(value & 0xff));
     out.push_back(static_cast<std::uint8_t>(value >> 8));
@@ -464,11 +513,12 @@ Song parse(const std::vector<std::uint8_t>& bytes) {
         if (event.note) {
             Note note;
             note.channel = event.channel;
+            note.percussion = modes[event.channel] == 1 || event.channel == 9;
             note.key = static_cast<std::uint8_t>(
-                std::clamp<int>(event.key + (modes[event.channel] == 1 ? -10 : 0), 0, 127));
+                std::clamp<int>(event.key + (note.percussion ? -10 : 0), 0, 127));
             note.velocity = event.velocity;
             note.instrument = psmInstrument(instruments[event.channel],
-                                            static_cast<std::uint8_t>(banks[event.channel] >> 6));
+                                            banks[event.channel]);
             note.pan = pans[event.channel];
             note.volume = static_cast<std::uint8_t>(channelVolumes[event.channel] *
                                                 masterVolume / 127);
@@ -481,7 +531,7 @@ Song parse(const std::vector<std::uint8_t>& bytes) {
         } else if (event.command == 0xe0) {
             instruments[event.channel] = event.value & 0x3f;
         } else if (event.command == 0xe1) {
-            banks[event.channel] = static_cast<std::uint8_t>((event.value & 1) << 6);
+            banks[event.channel] = event.value;
         } else if (event.command == 0xe3) {
             pans[event.channel] = static_cast<std::uint8_t>(
                 std::clamp<int>((event.value * 127 + 31) / 63, 0, 127));
@@ -524,14 +574,17 @@ Wave render(const Song& song) {
         const double leftGain = std::sqrt(1.0 - pan) * gain;
         const double rightGain = std::sqrt(pan) * gain;
         const auto duration = std::max(0.015, note.durationSeconds);
+        std::uint32_t random = 0x9e3779b9u ^ note.key;
+        double previousNoise = 0.0;
         const auto end = std::min(frameCount, static_cast<std::size_t>(
             (note.startSeconds + duration + 0.22) * kSampleRate));
         for (auto frame = start; frame < end; ++frame) {
             const double elapsed = static_cast<double>(frame - start) / kSampleRate;
-            if (note.channel == 9 && elapsed > duration) continue;
             const double phase = 2.0 * kPi * frequency * elapsed;
-            const double tone = waveform(phase, note.instrument, elapsed);
-            const double env = envelope(elapsed, duration, note.instrument);
+            const double tone = note.percussion
+                ? percussionWave(note.key, elapsed, random, previousNoise)
+                : instrumentWave(phase, frequency, note.instrument, elapsed);
+            const double env = note.percussion ? 1.0 : envelope(elapsed, duration, note.instrument);
             const double sample = tone * env;
             mix[frame * 2] += sample * leftGain;
             mix[frame * 2 + 1] += sample * rightGain;

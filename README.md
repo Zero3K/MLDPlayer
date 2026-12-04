@@ -9,6 +9,15 @@ G.726 4-bit sampled-audio resources used by the supplied archive. This is not
 an emulation of the original phone sound chip, so timbres can differ from
 PSMPlayer.
 
+For the archive's second track, the MFi bank/program events select several
+lead, bass and string-family programs, plus percussion on channel 10.
+The software renderer approximates these with band-limited harmonic
+oscillators and synthesized drum sounds; it does not use samples from the
+reference recording. A comparison with the provided “Virus Busting” MP3 found
+the same approximate note timing after a start offset of about 0.6 seconds.
+The recording is polyphonic, so individual instrument envelopes and exact
+patches could not be determined reliably from it.
+
 ## Build with Visual Studio 2019
 
 Install the Visual Studio 2019 C++ workload. Open `MLDPlayer.sln`, select

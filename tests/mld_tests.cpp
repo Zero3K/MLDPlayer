@@ -31,7 +31,10 @@ void text(std::vector<std::uint8_t>& out, const char* value) {
     for (; *value; ++value) out.push_back(static_cast<std::uint8_t>(*value));
 }
 
-std::vector<std::uint8_t> fixture(bool infiniteLoop = true) {
+std::vector<std::uint8_t> fixture(bool infiniteLoop = true,
+                                  std::uint8_t bank = 0,
+                                  std::uint8_t program = 0,
+                                  bool drum = false) {
     std::vector<std::uint8_t> info;
     text(info, "note");
     be16(info, 2);
@@ -43,8 +46,10 @@ std::vector<std::uint8_t> fixture(bool infiniteLoop = true) {
     std::vector<std::uint8_t> track{
         0, 0xff, 0xdd, 0,
         0, 0xff, 0xc3, 120,
-        0, 0xff, 0xe0, 0,
-        0, 12, 48, 0xfc,
+        0, 0xff, 0xba, static_cast<std::uint8_t>(drum ? 9 : 0),
+        0, 0xff, 0xe1, static_cast<std::uint8_t>(bank | (drum ? 0x40 : 0)),
+        0, 0xff, 0xe0, static_cast<std::uint8_t>(program | (drum ? 0x40 : 0)),
+        0, static_cast<std::uint8_t>(12 | (drum ? 0x40 : 0)), 48, 0xfc,
         12, 0xff, 0xdd, static_cast<std::uint8_t>(infiniteLoop ? 1 : 5),
         0, 0xff, 0xdf, 0
     };
@@ -75,6 +80,15 @@ int main(int argc, char** argv) {
     require(song.notes.front().key == 57, "note pitch did not parse");
     require(song.notes.front().velocity == 126, "note velocity did not parse");
     require(song.notes.front().instrument == 0, "instrument did not parse");
+    const auto mapped = mld::parse(fixture(true, 3, 17));
+    require(mapped.notes.front().instrument == 81,
+            "instrument mapping lost high bank information");
+    const auto mappedEvenBank = mld::parse(fixture(true, 2, 38));
+    require(mappedEvenBank.notes.front().instrument == 38,
+            "instrument mapping lost an even non-default bank");
+    const auto drum = mld::parse(fixture(true, 2, 0, true));
+    require(drum.notes.front().percussion && drum.notes.front().key == 47,
+            "drum mode and pitch were not preserved");
     require(song.notes.front().startSeconds == 0.0, "note start time is incorrect");
     require(song.notes.front().durationSeconds == 0.5, "note duration is incorrect");
     require(song.loopsForeverFromStart, "infinite loop marker was not detected");
@@ -88,6 +102,12 @@ int main(int argc, char** argv) {
     require(std::any_of(wave.stereoSamples.begin(), wave.stereoSamples.end(),
                         [](std::int16_t sample) { return sample != 0; }),
             "rendered audio is silent");
+    const auto drumWave = mld::render(drum);
+    require(drumWave.stereoSamples != wave.stereoSamples, "drum used melodic rendering");
+    require(drumWave.stereoSamples == mld::render(drum).stereoSamples,
+            "drum rendering is not deterministic");
+    const auto lead = mld::render(mapped);
+    require(lead.stereoSamples != wave.stereoSamples, "lead used the default waveform");
     const auto bytes = wave.toBytes();
     require(bytes.size() == wave.stereoSamples.size() * 2 + 44, "WAV length is incorrect");
     require(bytes[0] == 'R' && bytes[1] == 'I' && bytes[2] == 'F' && bytes[3] == 'F',
