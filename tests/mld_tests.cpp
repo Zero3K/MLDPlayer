@@ -1,12 +1,19 @@
 #include "mld_player.hpp"
 
 #include <algorithm>
-#include <cassert>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <iterator>
 #include <stdexcept>
 #include <vector>
 
 namespace {
+
+void require(bool condition, const char* message) {
+    if (!condition) throw std::runtime_error(message);
+}
 
 void be16(std::vector<std::uint8_t>& out, std::uint16_t value) {
     out.push_back(static_cast<std::uint8_t>(value >> 8));
@@ -59,25 +66,28 @@ std::vector<std::uint8_t> fixture() {
 
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
     const auto song = mld::parse(fixture());
-    assert(song.title == "Test");
-    assert(song.notes.size() == 1);
-    assert(song.notes.front().key == 57);
-    assert(song.notes.front().velocity == 126);
-    assert(song.notes.front().instrument == 0);
-    assert(song.notes.front().startSeconds == 0.0);
-    assert(song.notes.front().durationSeconds == 0.5);
+    require(song.title == "Test", "title did not parse");
+    require(song.notes.size() == 1, "note count did not parse");
+    require(song.notes.front().key == 57, "note pitch did not parse");
+    require(song.notes.front().velocity == 126, "note velocity did not parse");
+    require(song.notes.front().instrument == 0, "instrument did not parse");
+    require(song.notes.front().startSeconds == 0.0, "note start time is incorrect");
+    require(song.notes.front().durationSeconds == 0.5, "note duration is incorrect");
 
     const auto wave = mld::render(song);
-    assert(wave.sampleRate == 22050);
-    assert(!wave.stereoSamples.empty());
-    assert(std::any_of(wave.stereoSamples.begin(), wave.stereoSamples.end(),
-                       [](std::int16_t sample) { return sample != 0; }));
+    require(wave.sampleRate == 22050, "unexpected rendered sample rate");
+    require(!wave.stereoSamples.empty(), "rendered audio is empty");
+    require(std::any_of(wave.stereoSamples.begin(), wave.stereoSamples.end(),
+                        [](std::int16_t sample) { return sample != 0; }),
+            "rendered audio is silent");
     const auto bytes = wave.toBytes();
-    assert(bytes.size() == wave.stereoSamples.size() * 2 + 44);
-    assert(bytes[0] == 'R' && bytes[1] == 'I' && bytes[2] == 'F' && bytes[3] == 'F');
-    assert(bytes[8] == 'W' && bytes[9] == 'A' && bytes[10] == 'V' && bytes[11] == 'E');
+    require(bytes.size() == wave.stereoSamples.size() * 2 + 44, "WAV length is incorrect");
+    require(bytes[0] == 'R' && bytes[1] == 'I' && bytes[2] == 'F' && bytes[3] == 'F',
+            "WAV RIFF signature is missing");
+    require(bytes[8] == 'W' && bytes[9] == 'A' && bytes[10] == 'V' && bytes[11] == 'E',
+            "WAV format signature is missing");
 
     bool rejected = false;
     try {
@@ -85,6 +95,28 @@ int main() {
     } catch (const std::runtime_error&) {
         rejected = true;
     }
-    assert(rejected);
+    require(rejected, "invalid input was accepted");
+
+    for (int i = 1; i < argc; ++i) {
+        std::ifstream input(argv[i], std::ios::binary);
+        if (!input) throw std::runtime_error("could not open sample file");
+        const std::vector<std::uint8_t> bytes{
+            std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+        const auto sample = mld::parse(bytes);
+        if (sample.notes.empty() &&
+            (sample.audioClips.empty() || sample.sampledVoices.empty())) {
+            throw std::runtime_error("audio-only MLD sample has no decoded playback data");
+        }
+        if (sample.notes.empty()) {
+            const auto rendered = mld::render(sample);
+            if (std::none_of(rendered.stereoSamples.begin(), rendered.stereoSamples.end(),
+                             [](std::int16_t value) { return value != 0; })) {
+                throw std::runtime_error("audio-only MLD sample rendered as silence");
+            }
+        }
+        std::cout << std::filesystem::path(argv[i]).filename().string()
+                  << ": " << sample.notes.size() << " notes, "
+                  << sample.sampledVoices.size() << " sampled voices\n";
+    }
     return 0;
 }

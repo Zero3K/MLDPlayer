@@ -1,1 +1,45 @@
 # MLDPlayer
+
+A small C++17 player for DoCoMo MFi (`.mld`) music. It parses MFi tracks and
+renders them to PCM in the application; it does not send MIDI to a synthesizer.
+
+The renderer uses a built-in oscillator-based approximation and the published
+PSMPlayer-style mapping for standard instrument codes. It also decodes the
+G.726 4-bit sampled-audio resources used by the supplied archive. This is not
+an emulation of the original phone sound chip, so timbres can differ from
+PSMPlayer.
+
+## Build with Visual Studio 2019
+
+Install the Visual Studio 2019 C++ workload and CMake support, then run:
+
+```powershell
+cmake -S . -B build -G "Visual Studio 16 2019"
+cmake --build build --config Release
+ctest --test-dir build -C Release --output-on-failure
+```
+
+## Play
+
+Pass an MLD file, a folder containing MLD files, or a ZIP archive:
+
+```powershell
+build\Release\mldplayer.exe C:\music\mld.zip
+```
+
+For ZIP input, the program uses Windows PowerShell and .NET's built-in ZIP
+support to extract the archive to a temporary directory. When multiple songs
+are found, select one from the displayed list. Windows plays the rendered PCM
+directly through the standard Windows audio output.
+
+On non-Windows systems, an individual `.mld` file can be rendered to
+`mldplayer-output.wav`; ZIP extraction and audio-device playback are Windows
+features.
+
+## Scope
+
+The renderer supports ordinary MFi note, tempo, volume, pan, and program
+events, plus the 4-bit G.726 sampled-audio resources present in the supplied
+archive. Loop rewinds and machine-specific synthesized patches are not
+emulated yet. The code intentionally avoids MIDI output and external
+soundfont/synthesizer dependencies.

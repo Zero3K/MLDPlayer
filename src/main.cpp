@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cctype>
+#include <cwctype>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -34,7 +35,10 @@ std::vector<std::uint8_t> readFile(const fs::path& path) {
     }
     std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size));
     input.seekg(0);
-    if (!bytes.empty()) input.read(reinterpret_cast<char*>(bytes.data()), size);
+    if (!bytes.empty()) {
+        input.read(reinterpret_cast<char*>(bytes.data()),
+                   static_cast<std::streamsize>(size));
+    }
     if (!input) throw std::runtime_error("could not read " + path.string());
     return bytes;
 }

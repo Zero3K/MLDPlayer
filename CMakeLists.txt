@@ -5,7 +5,7 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-add_library(mld_core src/mld_player.cpp)
+add_library(mld_core src/mld_player.cpp src/g726.cpp)
 target_include_directories(mld_core PUBLIC include)
 
 add_executable(mldplayer src/main.cpp)

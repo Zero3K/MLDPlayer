@@ -1,10 +1,12 @@
 #include "mld_player.hpp"
+#include "g726.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <utility>
 
@@ -40,6 +42,8 @@ struct Event {
     std::uint8_t gate = 0;
     std::uint8_t command = 0;
     std::uint8_t value = 0;
+    bool resource = false;
+    std::uint8_t resourceIndex = 0;
 };
 
 struct TempoPoint {
@@ -51,6 +55,59 @@ struct TempoPoint {
 std::uint32_t timebaseFor(std::uint8_t value) {
     const auto exponent = value & 7;
     return (value & 8) ? (15u << exponent) : (6u << exponent);
+}
+
+std::uint8_t psmInstrument(std::uint8_t program, std::uint8_t bank) {
+    if (bank > 1) return static_cast<std::uint8_t>((program & 0x3f) | ((bank & 1) << 6));
+    constexpr std::array<std::uint8_t, 6> mapping{{0, 9, 16, 24, 13, 74}};
+    return program < mapping.size() ? mapping[program] : 0;
+}
+
+std::optional<AudioClip> decodeAdat(const std::vector<std::uint8_t>& bytes,
+                                    std::size_t offset, std::size_t length) {
+    if (length < 13 || be16(bytes, offset) < 11) return std::nullopt;
+    const auto selectorLength = be16(bytes, offset);
+    const auto selectorEnd = offset + 2 + selectorLength;
+    const auto end = offset + length;
+    if (selectorEnd > end) return std::nullopt;
+    if (bytes[offset + 2] != 0x81) return std::nullopt;
+
+    int rate = 0;
+    int bits = 0;
+    int channels = 0;
+    auto subchunk = offset + 4;
+    while (subchunk + 6 <= selectorEnd) {
+        const auto subLength = be16(bytes, subchunk + 4);
+        const auto payload = subchunk + 6;
+        if (subLength > selectorEnd - payload) return std::nullopt;
+        if (std::memcmp(bytes.data() + subchunk, "adpm", 4) == 0 && subLength >= 3) {
+            rate = bytes[payload] * 1000;
+            bits = bytes[payload + 1];
+            channels = bytes[payload + 2] & 7;
+        }
+        subchunk = payload + subLength;
+    }
+    if (subchunk != selectorEnd || rate != 8000 || bits != 4 || channels != 1) {
+        return std::nullopt;
+    }
+    const auto encodedSize = end - selectorEnd;
+    if (encodedSize == 0 || encodedSize > 8 * 1024 * 1024) return std::nullopt;
+    std::vector<std::uint8_t> encoded(bytes.begin() + selectorEnd, bytes.begin() + end);
+    const auto source = decodeG7264(encoded);
+    AudioClip clip;
+    const auto outputSize = static_cast<std::size_t>(
+        (static_cast<std::uint64_t>(source.size()) * kSampleRate) / rate);
+    if (outputSize > static_cast<std::size_t>(kSampleRate) * 1200) return std::nullopt;
+    clip.monoSamples.resize(outputSize);
+    for (std::size_t i = 0; i < outputSize; ++i) {
+        const double sourcePosition = static_cast<double>(i) * rate / kSampleRate;
+        const auto left = std::min(static_cast<std::size_t>(sourcePosition), source.size() - 1);
+        const auto right = std::min(left + 1, source.size() - 1);
+        const double fraction = sourcePosition - left;
+        clip.monoSamples[i] = static_cast<std::int16_t>(
+            source[left] * (1.0 - fraction) + source[right] * fraction);
+    }
+    return clip;
 }
 
 double secondsAt(std::uint64_t tick, const std::vector<TempoPoint>& points) {
@@ -129,6 +186,8 @@ Song parse(const std::vector<std::uint8_t>& bytes) {
     Song song;
     std::uint8_t noteExtraBytes = 0;
     std::uint8_t extendedBytes = 0;
+    std::uint8_t activeResourceCount = 0;
+    bool ainfSeen = false;
     std::size_t cursor = 13;
     while (cursor + 6 <= infoEnd) {
         const std::string tag(reinterpret_cast<const char*>(bytes.data() + cursor), 4);
@@ -146,12 +205,17 @@ Song parse(const std::vector<std::uint8_t>& bytes) {
         } else if (tag == "exst" && length == 2) {
             extendedBytes = static_cast<std::uint8_t>(be16(bytes, cursor));
             if (extendedBytes > 16) throw std::runtime_error("invalid MLD extended status length");
+        } else if (tag == "ainf" && length >= 1 && activeResourceCount == 0) {
+            activeResourceCount = bytes[cursor] & 0x3f;
+            ainfSeen = true;
         }
         cursor += length;
     }
+    std::vector<int> activeResourceToClip(activeResourceCount, -1);
 
     std::vector<Event> events;
     std::size_t eventOrder = 0;
+    std::size_t adatIndex = 0;
     std::uint8_t track = 0;
     cursor = infoEnd;
     while (cursor < bytes.size()) {
@@ -161,7 +225,23 @@ Song parse(const std::vector<std::uint8_t>& bytes) {
         cursor += 8;
         if (length > bytes.size() - cursor) throw std::runtime_error("invalid MLD track length");
         const auto trackEnd = cursor + length;
-        if (tag == "trac") {
+        if (tag == "ainf") {
+            if (!ainfSeen && length >= 1) {
+                activeResourceCount = bytes[cursor] & 0x3f;
+                activeResourceToClip.assign(activeResourceCount, -1);
+                ainfSeen = true;
+            }
+        } else if (tag == "adat") {
+            if (adatIndex < activeResourceCount) {
+                const auto clip = decodeAdat(bytes, cursor, length);
+                if (clip) {
+                    activeResourceToClip[adatIndex] = static_cast<int>(song.audioClips.size());
+                    song.audioClips.push_back(*clip);
+                }
+            }
+            ++adatIndex;
+        } else if (tag == "trac") {
+            if (track >= 16) throw std::runtime_error("MLD has too many tracks");
             std::uint64_t tick = 0;
             while (cursor < trackEnd) {
                 if (trackEnd - cursor < 2) throw std::runtime_error("truncated MLD event");
@@ -169,6 +249,58 @@ Song parse(const std::vector<std::uint8_t>& bytes) {
                 const auto status = bytes[cursor++];
                 tick += delta;
                 if (tick > kMaxTicks) throw std::runtime_error("MLD duration exceeds 20 minutes");
+
+                if (status == 0x7f) {
+                    if (cursor >= trackEnd) throw std::runtime_error("truncated MLD resource event");
+                    const auto command = bytes[cursor++];
+                    if (command < 0x80) {
+                        const auto size = static_cast<std::size_t>(1 + extendedBytes);
+                        if (size > trackEnd - cursor) throw std::runtime_error("truncated MLD resource event");
+                        if (command == 0 && size >= 1) {
+                            Event event;
+                            event.tick = tick;
+                            event.order = eventOrder++;
+                            event.track = track;
+                            event.command = command;
+                            event.resource = true;
+                            event.channel = static_cast<std::uint8_t>(
+                                track * 4 + (bytes[cursor] >> 6));
+                            event.resourceIndex = bytes[cursor] & 0x3f;
+                            event.value = size >= 2 ? bytes[cursor + 1] & 0x3f : 63;
+                            events.push_back(event);
+                        }
+                        cursor += size;
+                    } else if (command < 0xf0) {
+                        if (cursor >= trackEnd) throw std::runtime_error("truncated MLD resource event");
+                        if (command == 0x80 || command == 0x81) {
+                            Event event;
+                            event.tick = tick;
+                            event.order = eventOrder++;
+                            event.track = track;
+                            event.command = command;
+                            event.resource = true;
+                            event.channel = static_cast<std::uint8_t>(
+                                track * 4 + (bytes[cursor] >> 6));
+                            event.value = bytes[cursor] & 0x3f;
+                            events.push_back(event);
+                        }
+                        ++cursor;
+                    } else {
+                        if (trackEnd - cursor < 2) throw std::runtime_error("truncated MLD resource event");
+                        const auto size = be16(bytes, cursor);
+                        cursor += 2;
+                        if (size > trackEnd - cursor) throw std::runtime_error("invalid MLD resource event length");
+                        cursor += size;
+                    }
+                    continue;
+                }
+
+                if (status != 0xff && (status & 0x3f) == 0x3f) {
+                    const auto size = static_cast<std::size_t>(1 + extendedBytes);
+                    if (size > trackEnd - cursor) throw std::runtime_error("truncated MLD envelope event");
+                    cursor += size;
+                    continue;
+                }
 
                 if (status != 0xff) {
                     const auto needed = static_cast<std::size_t>(1 + noteExtraBytes);
@@ -179,7 +311,7 @@ Song parse(const std::vector<std::uint8_t>& bytes) {
                     event.track = track;
                     event.note = true;
                     event.channel = static_cast<std::uint8_t>(track * 4 + (status >> 6));
-                    event.key = static_cast<std::uint8_t>(std::clamp<int>(45 + (status & 0x3f), 0, 127));
+                    event.key = status & 0x3f;
                     event.gate = bytes[cursor++];
                     event.velocity = 126;
                     if (noteExtraBytes) {
@@ -187,8 +319,9 @@ Song parse(const std::vector<std::uint8_t>& bytes) {
                         const int octave[] = {0, 12, -24, -12};
                         event.velocity = static_cast<std::uint8_t>(
                             std::clamp<int>(((attr >> 2) & 0x3f) * 2, 1, 127));
-                        event.key = static_cast<std::uint8_t>(
-                            std::clamp<int>(event.key + octave[attr & 3], 0, 127));
+                        event.key = static_cast<std::uint8_t>(event.key + octave[attr & 3] + 45);
+                    } else {
+                        event.key = static_cast<std::uint8_t>(event.key + 45);
                     }
                     events.push_back(event);
                     continue;
@@ -215,7 +348,12 @@ Song parse(const std::vector<std::uint8_t>& bytes) {
                         event.value &= 0x3f;
                         events.push_back(event);
                     } else if ((command >= 0xc0 && command <= 0xce) ||
-                               command == 0xbc || command == 0xbf) {
+                               command == 0xbc || command == 0xbf ||
+                               command == 0xb0 || command == 0xbd || command == 0xba) {
+                        if (command == 0xba) {
+                            event.channel = (event.value >> 3) & 0x0f;
+                            event.value &= 7;
+                        }
                         events.push_back(event);
                     }
                 } else {
@@ -229,9 +367,10 @@ Song parse(const std::vector<std::uint8_t>& bytes) {
         } else {
             cursor = trackEnd;
         }
-        ++track;
+        if (tag == "trac") ++track;
         cursor = trackEnd;
     }
+    if (track != trackCount) throw std::runtime_error("MLD track count does not match its header");
 
     std::stable_sort(events.begin(), events.end(), [](const Event& a, const Event& b) {
         if (a.tick != b.tick) return a.tick < b.tick;
@@ -244,7 +383,8 @@ Song parse(const std::vector<std::uint8_t>& bytes) {
     std::uint32_t timebase = 48;
     for (const auto& event : events) {
         if (event.note || event.track != 0) continue;
-        if (event.command >= 0xc0 && event.command <= 0xce) {
+        if ((event.command >= 0xc0 && event.command <= 0xc6) ||
+            (event.command >= 0xc8 && event.command <= 0xce)) {
             const auto timebaseIndex = event.command & 0x0f;
             const auto newTimebase = timebaseFor(timebaseIndex);
             if (newTimebase && event.value >= 20) {
@@ -269,15 +409,52 @@ Song parse(const std::vector<std::uint8_t>& bytes) {
     std::array<std::uint8_t, 64> pans{};
     pans.fill(64);
     std::array<std::uint8_t, 64> banks{};
+    std::array<std::uint8_t, 64> modes{};
+    std::array<std::uint8_t, 64> channelVolumes{};
+    std::array<std::uint8_t, 64> sampledLevels{};
+    std::array<std::uint8_t, 64> sampledPans{};
+    sampledLevels.fill(126);
+    sampledPans.fill(64);
+    channelVolumes.fill(126);
+    std::uint8_t masterVolume = 100;
     double lastEventTime = 0.0;
     for (const auto& event : events) {
+        if (event.resource) {
+            const auto time = secondsAt(event.tick, tempos);
+            if (event.command == 0) {
+                if (event.resourceIndex < activeResourceToClip.size() &&
+                    activeResourceToClip[event.resourceIndex] >= 0) {
+                    SampledVoice voice;
+                    voice.startSeconds = time;
+                    voice.channel = event.channel;
+                    voice.clip = static_cast<std::uint8_t>(
+                        activeResourceToClip[event.resourceIndex]);
+                    voice.level = static_cast<std::uint8_t>(
+                        sampledLevels[event.channel] * (2 * event.value) / 126);
+                    voice.pan = sampledPans[event.channel];
+                    song.sampledVoices.push_back(voice);
+                    const auto& clip = song.audioClips[voice.clip];
+                    song.durationSeconds = std::max(song.durationSeconds,
+                        time + static_cast<double>(clip.monoSamples.size()) / kSampleRate + 0.1);
+                }
+            } else if (event.command == 0x80) {
+                sampledLevels[event.channel] = static_cast<std::uint8_t>(2 * event.value);
+            } else if (event.command == 0x81) {
+                sampledPans[event.channel] = static_cast<std::uint8_t>(2 * event.value);
+            }
+            continue;
+        }
         if (event.note) {
             Note note;
             note.channel = event.channel;
-            note.key = event.key;
+            note.key = static_cast<std::uint8_t>(
+                std::clamp<int>(event.key + (modes[event.channel] == 1 ? -10 : 0), 0, 127));
             note.velocity = event.velocity;
-            note.instrument = instruments[event.channel] | banks[event.channel];
+            note.instrument = psmInstrument(instruments[event.channel],
+                                            static_cast<std::uint8_t>(banks[event.channel] >> 6));
             note.pan = pans[event.channel];
+            note.volume = static_cast<std::uint8_t>(channelVolumes[event.channel] *
+                                                masterVolume / 127);
             note.startSeconds = secondsAt(event.tick, tempos);
             const auto endTick = event.tick + event.gate;
             note.durationSeconds = std::max(0.015, secondsAt(endTick, tempos) - note.startSeconds);
@@ -291,6 +468,16 @@ Song parse(const std::vector<std::uint8_t>& bytes) {
         } else if (event.command == 0xe3) {
             pans[event.channel] = static_cast<std::uint8_t>(
                 std::clamp<int>((event.value * 127 + 31) / 63, 0, 127));
+        } else if (event.command == 0xe2) {
+            channelVolumes[event.channel] = static_cast<std::uint8_t>(2 * event.value);
+        } else if (event.command == 0xb0) {
+            masterVolume = event.value;
+        } else if (event.command == 0xbd) {
+            const auto adjusted = static_cast<int>(masterVolume) +
+                                  static_cast<int>(event.value) - 0x40;
+            masterVolume = static_cast<std::uint8_t>(std::clamp(adjusted, 0, 127));
+        } else if (event.command == 0xba) {
+            modes[event.channel] = event.value;
         }
     }
     if (song.title.empty()) song.title = "Untitled MLD";
@@ -314,7 +501,8 @@ Wave render(const Song& song) {
         const auto start = static_cast<std::size_t>(note.startSeconds * kSampleRate);
         if (start >= frameCount) continue;
         const double frequency = 440.0 * std::pow(2.0, (static_cast<int>(note.key) - 69) / 12.0);
-        const double gain = (note.velocity / 127.0) * (note.velocity / 127.0) * 0.13;
+        const double gain = (note.velocity / 127.0) * (note.velocity / 127.0) *
+                            (note.volume / 127.0) * 0.13;
         const double pan = std::clamp(note.pan / 127.0, 0.0, 1.0);
         const double leftGain = std::sqrt(1.0 - pan) * gain;
         const double rightGain = std::sqrt(pan) * gain;
@@ -328,6 +516,22 @@ Wave render(const Song& song) {
             const double tone = waveform(phase, note.instrument, elapsed);
             const double env = envelope(elapsed, duration, note.instrument);
             const double sample = tone * env;
+            mix[frame * 2] += sample * leftGain;
+            mix[frame * 2 + 1] += sample * rightGain;
+        }
+    }
+    for (const auto& voice : song.sampledVoices) {
+        if (voice.clip >= song.audioClips.size() || voice.startSeconds < 0.0) continue;
+        const auto& clip = song.audioClips[voice.clip];
+        const auto start = static_cast<std::size_t>(voice.startSeconds * kSampleRate);
+        if (start >= frameCount || clip.monoSamples.empty()) continue;
+        const auto end = std::min(frameCount, start + clip.monoSamples.size());
+        const double gain = (voice.level / 126.0) * 0.48;
+        const double pan = std::clamp(voice.pan / 127.0, 0.0, 1.0);
+        const double leftGain = std::sqrt(1.0 - pan) * gain;
+        const double rightGain = std::sqrt(pan) * gain;
+        for (auto frame = start; frame < end; ++frame) {
+            const auto sample = clip.monoSamples[frame - start] / 32768.0;
             mix[frame * 2] += sample * leftGain;
             mix[frame * 2 + 1] += sample * rightGain;
         }

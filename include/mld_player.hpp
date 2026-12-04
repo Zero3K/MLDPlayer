@@ -14,11 +14,26 @@ struct Note {
     std::uint8_t velocity = 0;
     std::uint8_t instrument = 0;
     std::uint8_t pan = 64;
+    std::uint8_t volume = 100;
+};
+
+struct AudioClip {
+    std::vector<std::int16_t> monoSamples;
+};
+
+struct SampledVoice {
+    double startSeconds = 0.0;
+    std::uint8_t channel = 0;
+    std::uint8_t clip = 0;
+    std::uint8_t level = 127;
+    std::uint8_t pan = 64;
 };
 
 struct Song {
     std::string title;
     std::vector<Note> notes;
+    std::vector<AudioClip> audioClips;
+    std::vector<SampledVoice> sampledVoices;
     double durationSeconds = 0.0;
 };
 
