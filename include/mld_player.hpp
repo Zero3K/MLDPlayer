@@ -35,6 +35,7 @@ struct Song {
     std::vector<AudioClip> audioClips;
     std::vector<SampledVoice> sampledVoices;
     double durationSeconds = 0.0;
+    bool loopsForeverFromStart = false;
 };
 
 struct Wave {

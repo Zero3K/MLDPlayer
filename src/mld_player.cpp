@@ -349,7 +349,8 @@ Song parse(const std::vector<std::uint8_t>& bytes) {
                         events.push_back(event);
                     } else if ((command >= 0xc0 && command <= 0xce) ||
                                command == 0xbc || command == 0xbf ||
-                               command == 0xb0 || command == 0xbd || command == 0xba) {
+                               command == 0xb0 || command == 0xbd ||
+                               command == 0xba || command == 0xdd) {
                         if (command == 0xba) {
                             event.channel = (event.value >> 3) & 0x0f;
                             event.value &= 7;
@@ -377,6 +378,22 @@ Song parse(const std::vector<std::uint8_t>& bytes) {
         if (a.track != b.track) return a.track < b.track;
         return a.order < b.order;
     });
+
+    std::array<std::uint64_t, 4> loopStarts{};
+    std::array<bool, 4> hasLoopStart{};
+    for (const auto& event : events) {
+        if (event.track != 0 || event.note || event.resource || event.command != 0xdd) continue;
+        const auto slot = (event.value >> 6) & 3;
+        const auto operation = event.value & 3;
+        if (operation == 0) {
+            loopStarts[slot] = event.tick;
+            hasLoopStart[slot] = true;
+        } else if (operation == 1 && hasLoopStart[slot] &&
+                   ((event.value >> 2) & 0x0f) == 0 &&
+                   loopStarts[slot] == 0 && event.tick > loopStarts[slot]) {
+            song.loopsForeverFromStart = true;
+        }
+    }
 
     std::vector<TempoPoint> tempos{{0, 125, 48}};
     std::uint32_t tempo = 125;

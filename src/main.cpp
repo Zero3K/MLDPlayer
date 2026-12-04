@@ -163,7 +163,17 @@ std::size_t chooseSong(const std::vector<fs::path>& songs) {
 void playWave(const mld::Wave& wave) {
     const auto bytes = wave.toBytes();
 #ifdef _WIN32
-    if (!PlaySoundW(reinterpret_cast<LPCWSTR>(bytes.data()), nullptr, SND_MEMORY | SND_SYNC)) {
+    if (wave.loopsForeverFromStart) {
+        if (!PlaySoundW(reinterpret_cast<LPCWSTR>(bytes.data()), nullptr,
+                        SND_MEMORY | SND_ASYNC | SND_LOOP)) {
+            throw std::runtime_error("Windows audio playback failed");
+        }
+        std::wcout << L"Playing loop; press Enter to stop.\n";
+        std::wstring line;
+        std::getline(std::wcin, line);
+        PlaySoundW(nullptr, nullptr, 0);
+    } else if (!PlaySoundW(reinterpret_cast<LPCWSTR>(bytes.data()), nullptr,
+                           SND_MEMORY | SND_SYNC)) {
         throw std::runtime_error("Windows audio playback failed");
     }
 #else

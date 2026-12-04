@@ -31,7 +31,7 @@ void text(std::vector<std::uint8_t>& out, const char* value) {
     for (; *value; ++value) out.push_back(static_cast<std::uint8_t>(*value));
 }
 
-std::vector<std::uint8_t> fixture() {
+std::vector<std::uint8_t> fixture(bool infiniteLoop = true) {
     std::vector<std::uint8_t> info;
     text(info, "note");
     be16(info, 2);
@@ -41,9 +41,11 @@ std::vector<std::uint8_t> fixture() {
     text(info, "Test");
 
     std::vector<std::uint8_t> track{
+        0, 0xff, 0xdd, 0,
         0, 0xff, 0xc3, 120,
         0, 0xff, 0xe0, 0,
         0, 12, 48, 0xfc,
+        12, 0xff, 0xdd, static_cast<std::uint8_t>(infiniteLoop ? 1 : 5),
         0, 0xff, 0xdf, 0
     };
     std::vector<std::uint8_t> file;
@@ -75,6 +77,10 @@ int main(int argc, char** argv) {
     require(song.notes.front().instrument == 0, "instrument did not parse");
     require(song.notes.front().startSeconds == 0.0, "note start time is incorrect");
     require(song.notes.front().durationSeconds == 0.5, "note duration is incorrect");
+    require(song.loopsForeverFromStart, "infinite loop marker was not detected");
+    const auto finiteLoop = mld::parse(fixture(false));
+    require(!finiteLoop.loopsForeverFromStart,
+            "finite loop was incorrectly classified as an infinite loop");
 
     const auto wave = mld::render(song);
     require(wave.sampleRate == 22050, "unexpected rendered sample rate");
@@ -116,7 +122,9 @@ int main(int argc, char** argv) {
         }
         std::cout << std::filesystem::path(argv[i]).filename().string()
                   << ": " << sample.notes.size() << " notes, "
-                  << sample.sampledVoices.size() << " sampled voices\n";
+                  << sample.sampledVoices.size() << " sampled voices, "
+                  << (sample.loopsForeverFromStart ? "infinite loop" : "no start loop")
+                  << '\n';
     }
     return 0;
 }

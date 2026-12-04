@@ -35,7 +35,8 @@ build\Release\mldplayer.exe C:\music\mld.zip
 For ZIP input, the program uses Windows PowerShell and .NET's built-in ZIP
 support to extract the archive to a temporary directory. When multiple songs
 are found, select one from the displayed list. Windows plays the rendered PCM
-directly through the standard Windows audio output.
+directly through the standard Windows audio output. Songs with an infinite
+MFi loop starting at tick zero repeat until you press Enter.
 
 On non-Windows systems, an individual `.mld` file can be rendered to
 `mldplayer-output.wav`; ZIP extraction and audio-device playback are Windows
@@ -45,6 +46,6 @@ features.
 
 The renderer supports ordinary MFi note, tempo, volume, pan, and program
 events, plus the 4-bit G.726 sampled-audio resources present in the supplied
-archive. Loop rewinds and machine-specific synthesized patches are not
-emulated yet. The code intentionally avoids MIDI output and external
-soundfont/synthesizer dependencies.
+archive. Finite loops, loops with an intro, and machine-specific synthesized
+patches are not emulated yet. The code intentionally avoids MIDI output and
+external soundfont/synthesizer dependencies.
