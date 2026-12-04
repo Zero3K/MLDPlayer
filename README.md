@@ -11,7 +11,12 @@ PSMPlayer.
 
 ## Build with Visual Studio 2019
 
-Install the Visual Studio 2019 C++ workload and CMake support, then run:
+Install the Visual Studio 2019 C++ workload. Open `MLDPlayer.sln`, select
+`mldplayer` as the startup project, choose x64 or Win32 and build. The solution
+includes the `mld_tests` project; run its executable from the IDE or command
+line to run the focused tests.
+
+The same projects can be generated with CMake:
 
 ```powershell
 cmake -S . -B build -G "Visual Studio 16 2019"
