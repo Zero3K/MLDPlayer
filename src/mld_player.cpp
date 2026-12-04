@@ -452,7 +452,7 @@ Song parse(const std::vector<std::uint8_t>& bytes) {
         if ((event.command >= 0xc0 && event.command <= 0xc6) ||
             (event.command >= 0xc8 && event.command <= 0xce)) {
             const auto timebaseIndex = event.command & 0x0f;
-            const auto newTimebase = timebaseFor(timebaseIndex);
+            const auto newTimebase = timebaseFor(static_cast<std::uint8_t>(timebaseIndex));
             if (newTimebase && event.value >= 20) {
                 timebase = newTimebase;
                 tempo = event.value;

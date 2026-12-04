@@ -160,10 +160,10 @@ std::size_t chooseSong(const std::vector<fs::path>& songs) {
     throw std::runtime_error("invalid song selection");
 }
 
-void playWave(const mld::Wave& wave) {
+void playWave(const mld::Song& song, const mld::Wave& wave) {
     const auto bytes = wave.toBytes();
 #ifdef _WIN32
-    if (wave.loopsForeverFromStart) {
+    if (song.loopsForeverFromStart) {
         if (!PlaySoundW(reinterpret_cast<LPCWSTR>(bytes.data()), nullptr,
                         SND_MEMORY | SND_ASYNC | SND_LOOP)) {
             throw std::runtime_error("Windows audio playback failed");
@@ -202,7 +202,7 @@ int main(int argc, char** argv) {
         const auto song = mld::parse(readFile(songs[selected]));
         std::wcout << L"Rendering: " << songs[selected].filename().wstring() << L'\n';
         const auto wave = mld::render(song);
-        playWave(wave);
+        playWave(song, wave);
         if (!temporaryDirectory.empty()) fs::remove_all(temporaryDirectory);
     } catch (const std::exception& error) {
         if (!temporaryDirectory.empty()) {

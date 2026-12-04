@@ -126,9 +126,9 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
         std::ifstream input(argv[i], std::ios::binary);
         if (!input) throw std::runtime_error("could not open sample file");
-        const std::vector<std::uint8_t> bytes{
+        const std::vector<std::uint8_t> sampleBytes{
             std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
-        const auto sample = mld::parse(bytes);
+        const auto sample = mld::parse(sampleBytes);
         if (sample.notes.empty() &&
             (sample.audioClips.empty() || sample.sampledVoices.empty())) {
             throw std::runtime_error("audio-only MLD sample has no decoded playback data");
