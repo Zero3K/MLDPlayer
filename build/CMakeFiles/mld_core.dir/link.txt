@@ -1,2 +1,0 @@
-/usr/bin/ar qc libmld_core.a CMakeFiles/mld_core.dir/src/mld_player.cpp.o CMakeFiles/mld_core.dir/src/g726.cpp.o
-/usr/bin/ranlib libmld_core.a
