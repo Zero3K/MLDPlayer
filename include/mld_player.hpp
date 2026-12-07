@@ -30,11 +30,18 @@ struct SampledVoice {
     std::uint8_t pan = 64;
 };
 
+struct ModulationChange {
+    double timeSeconds = 0.0;
+    std::uint8_t channel = 0;
+    std::uint8_t depth = 0;
+};
+
 struct Song {
     std::string title;
     std::vector<Note> notes;
     std::vector<AudioClip> audioClips;
     std::vector<SampledVoice> sampledVoices;
+    std::vector<ModulationChange> modulationChanges;
     double durationSeconds = 0.0;
     bool loopsForeverFromStart = false;
     double loopEndSeconds = 0.0;

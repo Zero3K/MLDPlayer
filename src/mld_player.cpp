@@ -5,6 +5,7 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <iterator>
 #include <limits>
 #include <optional>
 #include <stdexcept>
@@ -549,6 +550,10 @@ Song parse(const std::vector<std::uint8_t>& bytes) {
                 std::clamp<int>((event.value * 127 + 31) / 63, 0, 127));
         } else if (event.command == 0xe2) {
             channelVolumes[event.channel] = static_cast<std::uint8_t>(2 * event.value);
+        } else if (event.command == 0xea) {
+            song.modulationChanges.push_back({
+                secondsAt(event.tick, tempos), event.channel, event.value
+            });
         } else if (event.command == 0xb0) {
             masterVolume = event.value;
         } else if (event.command == 0xbd) {
@@ -580,6 +585,13 @@ Wave render(const Song& song, bool loop) {
         throw std::runtime_error("rendered audio is too large");
     }
     std::vector<double> mix(frameCount * 2, 0.0);
+    std::array<std::vector<ModulationChange>, 64> modulationByChannel;
+    for (const auto& change : song.modulationChanges) {
+        if (change.channel < modulationByChannel.size()) {
+            modulationByChannel[change.channel].push_back(change);
+        }
+    }
+    const std::vector<ModulationChange> noModulation;
     for (const auto& note : song.notes) {
         if (note.key > 127 || note.velocity == 0 || note.startSeconds < 0.0) continue;
         const auto start = static_cast<std::size_t>(note.startSeconds * kSampleRate);
@@ -591,14 +603,52 @@ Wave render(const Song& song, bool loop) {
         const double leftGain = std::sqrt(1.0 - pan) * gain;
         const double rightGain = std::sqrt(pan) * gain;
         const auto duration = std::max(0.015, note.durationSeconds);
-        std::uint32_t random = 0x9e3779b9u ^ note.key;
+        std::uint32_t random = 0x9e3779b9u ^
+            (static_cast<std::uint32_t>(start) * 0x85ebca6bu) ^
+            (static_cast<std::uint32_t>(note.channel) * 0xc2b2ae35u) ^ note.key;
+        if (random == 0) random = 0x9e3779b9u;
         double previousNoise = 0.0;
+        const auto& channelModulation = note.channel < modulationByChannel.size()
+            ? modulationByChannel[note.channel]
+            : noModulation;
+        auto modulation = std::upper_bound(
+            channelModulation.begin(), channelModulation.end(), note.startSeconds,
+            [](double time, const ModulationChange& change) {
+                return time < change.timeSeconds;
+            });
+        std::uint8_t modulationDepth = modulation == channelModulation.begin()
+            ? 0
+            : std::prev(modulation)->depth;
+        double phase = 0.0;
+        bool phaseIntegrated = false;
         const auto noteEnd = static_cast<std::size_t>(
             (note.startSeconds + duration + 0.22) * kSampleRate);
         const auto end = loop ? noteEnd : std::min(frameCount, noteEnd);
         for (auto frame = start; frame < end; ++frame) {
             const double elapsed = static_cast<double>(frame - start) / kSampleRate;
-            const double phase = 2.0 * kPi * frequency * elapsed;
+            const double time = static_cast<double>(frame) / kSampleRate;
+            while (modulation != channelModulation.end() &&
+                   modulation->timeSeconds <= time) {
+                modulationDepth = modulation->depth;
+                ++modulation;
+            }
+            if (modulationDepth != 0 || phaseIntegrated) {
+                if (modulationDepth != 0) {
+                    const double vibratoCents = 30.0 * modulationDepth / 63.0 *
+                        std::sin(2.0 * kPi * 5.2 * elapsed);
+                    if (!phaseIntegrated) {
+                        phase = 2.0 * kPi * frequency * elapsed;
+                        phaseIntegrated = true;
+                    } else {
+                        phase += 2.0 * kPi * frequency *
+                                 std::pow(2.0, vibratoCents / 1200.0) / kSampleRate;
+                    }
+                } else {
+                    phase += 2.0 * kPi * frequency / kSampleRate;
+                }
+            } else {
+                phase = 2.0 * kPi * frequency * elapsed;
+            }
             const double tone = note.percussion
                 ? percussionWave(note.key, elapsed, random, previousNoise)
                 : instrumentWave(phase, frequency, note.instrument, elapsed);

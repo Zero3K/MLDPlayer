@@ -17,6 +17,10 @@ reference recording. A comparison with the provided “Virus Busting” MP3 foun
 the same approximate note timing after a start offset of about 0.6 seconds.
 The recording is polyphonic, so individual instrument envelopes and exact
 patches could not be determined reliably from it.
+Synthesized percussion hits use repeatable, note-specific noise sequences, so
+repeated hits vary without making renders nondeterministic.
+MFi modulation-depth events now add a restrained 5.2 Hz pitch vibrato to
+active notes, with changes applied at their event times.
 The separately supplied stems were used only to adjust the relative mix:
 percussion is emphasized, bass is restrained, and lead parts are slightly
 backed off. The stems are not included in this repository.

@@ -46,7 +46,8 @@ double level(const mld::Wave& wave) {
 std::vector<std::uint8_t> fixture(bool infiniteLoop = true,
                                   std::uint8_t bank = 0,
                                   std::uint8_t program = 0,
-                                  bool drum = false) {
+                                  bool drum = false,
+                                  bool modulation = false) {
     std::vector<std::uint8_t> info;
     text(info, "note");
     be16(info, 2);
@@ -61,10 +62,16 @@ std::vector<std::uint8_t> fixture(bool infiniteLoop = true,
         0, 0xff, 0xba, static_cast<std::uint8_t>(drum ? 9 : 0),
         0, 0xff, 0xe1, static_cast<std::uint8_t>(bank | (drum ? 0x40 : 0)),
         0, 0xff, 0xe0, static_cast<std::uint8_t>(program | (drum ? 0x40 : 0)),
-        0, static_cast<std::uint8_t>(12 | (drum ? 0x40 : 0)), 48, 0xfc,
-        12, 0xff, 0xdd, static_cast<std::uint8_t>(infiniteLoop ? 1 : 5),
-        0, 0xff, 0xdf, 0
+        0, static_cast<std::uint8_t>(12 | (drum ? 0x40 : 0)), 48, 0xfc
     };
+    if (modulation) {
+        track.insert(track.end(), {6, 0xff, 0xea, 63});
+    }
+    const auto loopDelta = static_cast<std::uint8_t>(modulation ? 6 : 12);
+    track.insert(track.end(), {
+        loopDelta, 0xff, 0xdd, static_cast<std::uint8_t>(infiniteLoop ? 1 : 5),
+        0, 0xff, 0xdf, 0
+    });
     std::vector<std::uint8_t> file;
     text(file, "melo");
     be32(file, 0);
@@ -101,6 +108,12 @@ int main(int argc, char** argv) {
     const auto drum = mld::parse(fixture(true, 2, 0, true));
     require(drum.notes.front().percussion && drum.notes.front().key == 47,
             "drum mode and pitch were not preserved");
+    const auto modulated = mld::parse(fixture(true, 0, 0, false, true));
+    require(modulated.modulationChanges.size() == 1 &&
+                modulated.modulationChanges.front().channel == 0 &&
+                modulated.modulationChanges.front().depth == 63 &&
+                std::abs(modulated.modulationChanges.front().timeSeconds - 0.0625) < 1e-9,
+            "modulation control event was not retained");
     require(song.notes.front().startSeconds == 0.0, "note start time is incorrect");
     require(song.notes.front().durationSeconds == 0.5, "note duration is incorrect");
     require(song.loopsForeverFromStart, "infinite loop marker was not detected");
@@ -143,12 +156,32 @@ int main(int argc, char** argv) {
     require(drumWave.stereoSamples != wave.stereoSamples, "drum used melodic rendering");
     require(drumWave.stereoSamples == mld::render(drum).stereoSamples,
             "drum rendering is not deterministic");
+    auto firstDrumSong = drum;
+    firstDrumSong.notes.front().key = 42;
+    auto secondDrumSong = firstDrumSong;
+    secondDrumSong.notes.front().startSeconds = 0.2;
+    secondDrumSong.durationSeconds += 0.2;
+    const auto firstDrumWave = mld::render(firstDrumSong);
+    const auto secondDrumWave = mld::render(secondDrumSong);
+    const auto hitFrames = static_cast<std::size_t>(0.1 * firstDrumWave.sampleRate) * 2;
+    const auto delayedHit = static_cast<std::size_t>(0.2 * secondDrumWave.sampleRate) * 2;
+    require(!std::equal(firstDrumWave.stereoSamples.begin(),
+                        firstDrumWave.stereoSamples.begin() + hitFrames,
+                        secondDrumWave.stereoSamples.begin() + delayedHit),
+            "repeated drum hits reused an identical noise sequence");
     const auto lead = mld::render(mapped);
     require(lead.stereoSamples != wave.stereoSamples, "lead used the default waveform");
     require(std::any_of(lead.stereoSamples.begin(), lead.stereoSamples.end(),
                         [](std::int16_t sample) { return sample != 0; }),
             "mapped lead rendered as silence");
     require(level(lead) < level(wave), "lead mix level was not reduced");
+    const auto modulatedWave = mld::render(modulated);
+    require(modulatedWave.stereoSamples != wave.stereoSamples,
+            "modulation did not change a held note's rendered pitch");
+    auto invalidChannel = song;
+    invalidChannel.notes.front().channel = 255;
+    require(!mld::render(invalidChannel).stereoSamples.empty(),
+            "render rejected a note with an out-of-range channel");
     const auto bytes = wave.toBytes();
     require(bytes.size() == wave.stereoSamples.size() * 2 + 44, "WAV length is incorrect");
     require(bytes[0] == 'R' && bytes[1] == 'I' && bytes[2] == 'F' && bytes[3] == 'F',

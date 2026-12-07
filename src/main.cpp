@@ -177,6 +177,7 @@ void playWave(const mld::Song& song, const mld::Wave& wave) {
         throw std::runtime_error("Windows audio playback failed");
     }
 #else
+    (void)song;
     const fs::path output = fs::current_path() / "mldplayer-output.wav";
     std::ofstream file(output, std::ios::binary);
     file.write(reinterpret_cast<const char*>(bytes.data()),
