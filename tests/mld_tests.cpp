@@ -1,6 +1,7 @@
 #include "mld_player.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -29,6 +30,17 @@ void be32(std::vector<std::uint8_t>& out, std::uint32_t value) {
 
 void text(std::vector<std::uint8_t>& out, const char* value) {
     for (; *value; ++value) out.push_back(static_cast<std::uint8_t>(*value));
+}
+
+double level(const mld::Wave& wave) {
+    double sum = 0.0;
+    for (const auto sample : wave.stereoSamples) {
+        const auto value = static_cast<double>(sample) / 32768.0;
+        sum += value * value;
+    }
+    return wave.stereoSamples.empty()
+        ? 0.0
+        : std::sqrt(sum / wave.stereoSamples.size());
 }
 
 std::vector<std::uint8_t> fixture(bool infiniteLoop = true,
@@ -108,6 +120,10 @@ int main(int argc, char** argv) {
             "drum rendering is not deterministic");
     const auto lead = mld::render(mapped);
     require(lead.stereoSamples != wave.stereoSamples, "lead used the default waveform");
+    require(std::any_of(lead.stereoSamples.begin(), lead.stereoSamples.end(),
+                        [](std::int16_t sample) { return sample != 0; }),
+            "mapped lead rendered as silence");
+    require(level(lead) < level(wave), "lead mix level was not reduced");
     const auto bytes = wave.toBytes();
     require(bytes.size() == wave.stereoSamples.size() * 2 + 44, "WAV length is incorrect");
     require(bytes[0] == 'R' && bytes[1] == 'I' && bytes[2] == 'F' && bytes[3] == 'F',

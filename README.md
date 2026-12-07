@@ -17,6 +17,9 @@ reference recording. A comparison with the provided “Virus Busting” MP3 foun
 the same approximate note timing after a start offset of about 0.6 seconds.
 The recording is polyphonic, so individual instrument envelopes and exact
 patches could not be determined reliably from it.
+The separately supplied stems were used only to adjust the relative mix:
+percussion is emphasized, bass is restrained, and lead parts are slightly
+backed off. The stems are not included in this repository.
 
 ## Build with Visual Studio 2019
 

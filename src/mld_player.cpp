@@ -208,6 +208,15 @@ double percussionWave(std::uint8_t key, double elapsed, std::uint32_t& random,
     return highNoise * std::exp(-elapsed * 12.0);
 }
 
+double instrumentLevel(const Note& note) {
+    if (note.percussion) return 1.15;
+    // The stems show a restrained bass bed beneath louder drums and other parts.
+    if (note.instrument == 38 || note.instrument == 87) return 0.62;
+    if (note.instrument == 80 || note.instrument == 81 ||
+        note.instrument == 90) return 0.86;
+    return 1.0;
+}
+
 void put16(std::vector<std::uint8_t>& out, std::uint16_t value) {
     out.push_back(static_cast<std::uint8_t>(value & 0xff));
     out.push_back(static_cast<std::uint8_t>(value >> 8));
@@ -569,7 +578,7 @@ Wave render(const Song& song) {
         if (start >= frameCount) continue;
         const double frequency = 440.0 * std::pow(2.0, (static_cast<int>(note.key) - 69) / 12.0);
         const double gain = (note.velocity / 127.0) * (note.velocity / 127.0) *
-                            (note.volume / 127.0) * 0.13;
+                            (note.volume / 127.0) * 0.13 * instrumentLevel(note);
         const double pan = std::clamp(note.pan / 127.0, 0.0, 1.0);
         const double leftGain = std::sqrt(1.0 - pan) * gain;
         const double rightGain = std::sqrt(pan) * gain;
