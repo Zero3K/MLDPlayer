@@ -20,6 +20,11 @@ patches could not be determined reliably from it.
 The separately supplied stems were used only to adjust the relative mix:
 percussion is emphasized, bass is restrained, and lead parts are slightly
 backed off. The stems are not included in this repository.
+Their repeated sections also indicate a roughly 46.34-second cycle for this
+track; the loop marker now sets the playback period rather than the padded WAV
+length. The supplied MIDI transcriptions show partial pitch and onset agreement
+with the MLD, but their note durations and alignments differ, so they are not
+used to replace the MLD events. They do not contain the reference timbres.
 
 ## Build with Visual Studio 2019
 
@@ -48,7 +53,8 @@ For ZIP input, the program uses Windows PowerShell and .NET's built-in ZIP
 support to extract the archive to a temporary directory. When multiple songs
 are found, select one from the displayed list. Windows plays the rendered PCM
 directly through the standard Windows audio output. Songs with an infinite
-MFi loop starting at tick zero repeat until you press Enter.
+MFi loop starting at tick zero repeat at the loop marker until you press Enter;
+notes and sampled audio extending past the marker wrap into the next cycle.
 
 On non-Windows systems, an individual `.mld` file can be rendered to
 `mldplayer-output.wav`; ZIP extraction and audio-device playback are Windows

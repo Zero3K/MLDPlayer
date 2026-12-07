@@ -37,6 +37,7 @@ struct Song {
     std::vector<SampledVoice> sampledVoices;
     double durationSeconds = 0.0;
     bool loopsForeverFromStart = false;
+    double loopEndSeconds = 0.0;
 };
 
 struct Wave {
@@ -47,6 +48,6 @@ struct Wave {
 };
 
 Song parse(const std::vector<std::uint8_t>& bytes);
-Wave render(const Song& song);
+Wave render(const Song& song, bool loop = false);
 
 } // namespace mld

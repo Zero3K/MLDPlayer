@@ -104,11 +104,36 @@ int main(int argc, char** argv) {
     require(song.notes.front().startSeconds == 0.0, "note start time is incorrect");
     require(song.notes.front().durationSeconds == 0.5, "note duration is incorrect");
     require(song.loopsForeverFromStart, "infinite loop marker was not detected");
+    require(std::abs(song.loopEndSeconds - 0.125) < 1e-9,
+            "loop end was not converted from ticks");
     const auto finiteLoop = mld::parse(fixture(false));
     require(!finiteLoop.loopsForeverFromStart,
             "finite loop was incorrectly classified as an infinite loop");
 
     const auto wave = mld::render(song);
+    const auto loopingWave = mld::render(song, true);
+    require(loopingWave.stereoSamples.size() == 2 * 2756,
+            "loop render does not end at the loop marker");
+    require(loopingWave.stereoSamples[0] != 0,
+            "sustained note tails were not mixed across the loop boundary");
+    auto clipLoop = song;
+    clipLoop.notes.clear();
+    clipLoop.loopEndSeconds = 0.01;
+    clipLoop.audioClips = {{{12000, 12000, 12000, 12000, 12000, 12000}}};
+    mld::SampledVoice voice;
+    voice.startSeconds = 0.0099;
+    voice.clip = 0;
+    clipLoop.sampledVoices = {voice};
+    const auto clipWave = mld::render(clipLoop, true);
+    require(clipWave.stereoSamples[0] != 0,
+            "sampled-audio tails were not mixed across the loop boundary");
+    bool rejectedLoop = false;
+    try {
+        mld::render(finiteLoop, true);
+    } catch (const std::runtime_error&) {
+        rejectedLoop = true;
+    }
+    require(rejectedLoop, "non-looping song accepted for loop rendering");
     require(wave.sampleRate == 22050, "unexpected rendered sample rate");
     require(!wave.stereoSamples.empty(), "rendered audio is empty");
     require(std::any_of(wave.stereoSamples.begin(), wave.stereoSamples.end(),
@@ -145,6 +170,13 @@ int main(int argc, char** argv) {
         const std::vector<std::uint8_t> sampleBytes{
             std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
         const auto sample = mld::parse(sampleBytes);
+        if (sample.loopsForeverFromStart) {
+            const auto looped = mld::render(sample, true);
+            const auto expectedFrames = static_cast<std::size_t>(
+                std::round(sample.loopEndSeconds * looped.sampleRate));
+            require(looped.stereoSamples.size() == expectedFrames * 2,
+                    "sample loop length does not match the loop marker");
+        }
         if (sample.notes.empty() &&
             (sample.audioClips.empty() || sample.sampledVoices.empty())) {
             throw std::runtime_error("audio-only MLD sample has no decoded playback data");

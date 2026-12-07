@@ -201,7 +201,11 @@ int main(int argc, char** argv) {
         const auto selected = chooseSong(songs);
         const auto song = mld::parse(readFile(songs[selected]));
         std::wcout << L"Rendering: " << songs[selected].filename().wstring() << L'\n';
+#ifdef _WIN32
+        const auto wave = mld::render(song, song.loopsForeverFromStart);
+#else
         const auto wave = mld::render(song);
+#endif
         playWave(song, wave);
         if (!temporaryDirectory.empty()) fs::remove_all(temporaryDirectory);
     } catch (const std::exception& error) {

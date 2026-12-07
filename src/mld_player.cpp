@@ -439,6 +439,7 @@ Song parse(const std::vector<std::uint8_t>& bytes) {
 
     std::array<std::uint64_t, 4> loopStarts{};
     std::array<bool, 4> hasLoopStart{};
+    std::uint64_t loopEndTick = 0;
     for (const auto& event : events) {
         if (event.track != 0 || event.note || event.resource || event.command != 0xdd) continue;
         const auto slot = (event.value >> 6) & 3;
@@ -450,6 +451,7 @@ Song parse(const std::vector<std::uint8_t>& bytes) {
                    ((event.value >> 2) & 0x0f) == 0 &&
                    loopStarts[slot] == 0 && event.tick > loopStarts[slot]) {
             song.loopsForeverFromStart = true;
+            if (loopEndTick == 0 || event.tick < loopEndTick) loopEndTick = event.tick;
         }
     }
 
@@ -479,6 +481,7 @@ Song parse(const std::vector<std::uint8_t>& bytes) {
     std::stable_sort(tempos.begin(), tempos.end(), [](const TempoPoint& a, const TempoPoint& b) {
         return a.tick < b.tick;
     });
+    if (song.loopsForeverFromStart) song.loopEndSeconds = secondsAt(loopEndTick, tempos);
 
     std::array<std::uint8_t, 64> instruments{};
     std::array<std::uint8_t, 64> pans{};
@@ -561,13 +564,18 @@ Song parse(const std::vector<std::uint8_t>& bytes) {
     return song;
 }
 
-Wave render(const Song& song) {
+Wave render(const Song& song, bool loop) {
     if (song.durationSeconds < 0.0 || song.durationSeconds > 1200.0) {
         throw std::runtime_error("song duration is outside the supported range");
     }
+    if (loop && (!song.loopsForeverFromStart ||
+                 !(song.loopEndSeconds > 0.0 && song.loopEndSeconds <= 1200.0))) {
+        throw std::runtime_error("song does not have a supported loop");
+    }
     Wave wave;
-    const auto frameCount = static_cast<std::size_t>(
-        std::ceil((song.durationSeconds + 0.1) * kSampleRate));
+    const auto frameCount = loop
+        ? std::max<std::size_t>(1, static_cast<std::size_t>(std::round(song.loopEndSeconds * kSampleRate)))
+        : static_cast<std::size_t>(std::ceil((song.durationSeconds + 0.1) * kSampleRate));
     if (frameCount > static_cast<std::size_t>(kSampleRate) * 1200) {
         throw std::runtime_error("rendered audio is too large");
     }
@@ -585,8 +593,9 @@ Wave render(const Song& song) {
         const auto duration = std::max(0.015, note.durationSeconds);
         std::uint32_t random = 0x9e3779b9u ^ note.key;
         double previousNoise = 0.0;
-        const auto end = std::min(frameCount, static_cast<std::size_t>(
-            (note.startSeconds + duration + 0.22) * kSampleRate));
+        const auto noteEnd = static_cast<std::size_t>(
+            (note.startSeconds + duration + 0.22) * kSampleRate);
+        const auto end = loop ? noteEnd : std::min(frameCount, noteEnd);
         for (auto frame = start; frame < end; ++frame) {
             const double elapsed = static_cast<double>(frame - start) / kSampleRate;
             const double phase = 2.0 * kPi * frequency * elapsed;
@@ -595,8 +604,9 @@ Wave render(const Song& song) {
                 : instrumentWave(phase, frequency, note.instrument, elapsed);
             const double env = note.percussion ? 1.0 : envelope(elapsed, duration, note.instrument);
             const double sample = tone * env;
-            mix[frame * 2] += sample * leftGain;
-            mix[frame * 2 + 1] += sample * rightGain;
+            const auto target = loop ? frame % frameCount : frame;
+            mix[target * 2] += sample * leftGain;
+            mix[target * 2 + 1] += sample * rightGain;
         }
     }
     for (const auto& voice : song.sampledVoices) {
@@ -604,15 +614,17 @@ Wave render(const Song& song) {
         const auto& clip = song.audioClips[voice.clip];
         const auto start = static_cast<std::size_t>(voice.startSeconds * kSampleRate);
         if (start >= frameCount || clip.monoSamples.empty()) continue;
-        const auto end = std::min(frameCount, start + clip.monoSamples.size());
+        const auto clipEnd = start + clip.monoSamples.size();
+        const auto end = loop ? clipEnd : std::min(frameCount, clipEnd);
         const double gain = (voice.level / 126.0) * 0.48;
         const double pan = std::clamp(voice.pan / 127.0, 0.0, 1.0);
         const double leftGain = std::sqrt(1.0 - pan) * gain;
         const double rightGain = std::sqrt(pan) * gain;
         for (auto frame = start; frame < end; ++frame) {
             const auto sample = clip.monoSamples[frame - start] / 32768.0;
-            mix[frame * 2] += sample * leftGain;
-            mix[frame * 2 + 1] += sample * rightGain;
+            const auto target = loop ? frame % frameCount : frame;
+            mix[target * 2] += sample * leftGain;
+            mix[target * 2 + 1] += sample * rightGain;
         }
     }
     wave.stereoSamples.resize(mix.size());
