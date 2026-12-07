@@ -1,0 +1,1 @@
+/usr/bin/c++ -Wl,--dependency-file=CMakeFiles/mldplayer.dir/link.d CMakeFiles/mldplayer.dir/src/main.cpp.o -o mldplayer  libmld_core.a

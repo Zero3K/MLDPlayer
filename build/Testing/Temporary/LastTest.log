@@ -1,0 +1,18 @@
+Start testing: Dec 07 21:33 UTC
+----------------------------------------------------------
+1/1 Testing: mld_tests
+1/1 Test: mld_tests
+Command: "/home/runner/work/MLDPlayer/MLDPlayer/build/mld_tests"
+Directory: /home/runner/work/MLDPlayer/MLDPlayer/build
+"mld_tests" start time: Dec 07 21:33 UTC
+Output:
+----------------------------------------------------------
+<end of output>
+Test time =   0.02 sec
+----------------------------------------------------------
+Test Passed.
+"mld_tests" end time: Dec 07 21:33 UTC
+"mld_tests" time elapsed: 00:00:00
+----------------------------------------------------------
+
+End testing: Dec 07 21:33 UTC
