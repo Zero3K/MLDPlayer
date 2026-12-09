@@ -47,7 +47,8 @@ std::vector<std::uint8_t> fixture(bool infiniteLoop = true,
                                   std::uint8_t bank = 0,
                                   std::uint8_t program = 0,
                                   bool drum = false,
-                                  bool modulation = false) {
+                                  bool modulation = false,
+                                  const std::vector<std::uint8_t>& extraEvents = {}) {
     std::vector<std::uint8_t> info;
     text(info, "note");
     be16(info, 2);
@@ -64,6 +65,7 @@ std::vector<std::uint8_t> fixture(bool infiniteLoop = true,
         0, 0xff, 0xe0, static_cast<std::uint8_t>(program | (drum ? 0x40 : 0)),
         0, static_cast<std::uint8_t>(12 | (drum ? 0x40 : 0)), 48, 0xfc
     };
+    track.insert(track.end(), extraEvents.begin(), extraEvents.end());
     if (modulation) {
         track.insert(track.end(), {6, 0xff, 0xea, 63});
     }
@@ -122,6 +124,34 @@ int main(int argc, char** argv) {
     const auto finiteLoop = mld::parse(fixture(false));
     require(!finiteLoop.loopsForeverFromStart,
             "finite loop was incorrectly classified as an infinite loop");
+
+    const auto extended = mld::parse(fixture(true, 0, 0, false, false, {
+        3, 0xff, 0xdc, 1,
+        2, 0xff, 0xdc, 2,
+        1, 0xff, 0xea, 63,
+        4, 12, 48, 0xfc
+    }));
+    require(extended.notes.size() == 2 &&
+                std::abs(extended.notes[1].startSeconds - 778.0 / 96.0) < 1e-9,
+            "extended deltas did not accumulate before the following note");
+    require(extended.modulationChanges.size() == 1 &&
+                std::abs(extended.modulationChanges[0].timeSeconds - 774.0 / 96.0) < 1e-9,
+            "extended delta did not delay the following control event");
+    require(extended.loopsForeverFromStart &&
+                std::abs(extended.loopEndSeconds - 790.0 / 96.0) < 1e-9,
+            "extended delta did not delay the loop marker");
+
+    std::vector<std::uint8_t> excessiveDeltas;
+    for (int i = 0; i < 226; ++i) {
+        excessiveDeltas.insert(excessiveDeltas.end(), {0, 0xff, 0xdc, 255});
+    }
+    bool rejectedExcessiveDeltas = false;
+    try {
+        mld::parse(fixture(true, 0, 0, false, false, excessiveDeltas));
+    } catch (const std::runtime_error&) {
+        rejectedExcessiveDeltas = true;
+    }
+    require(rejectedExcessiveDeltas, "extended deltas bypassed the tick limit");
 
     const auto wave = mld::render(song);
     const auto loopingWave = mld::render(song, true);

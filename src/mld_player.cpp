@@ -402,6 +402,12 @@ Song parse(const std::vector<std::uint8_t>& bytes) {
                     event.value = bytes[cursor++];
                     if (command == 0xdf) {
                         cursor = trackEnd;
+                    } else if (command == 0xdc) {
+                        const auto extendedDelta = static_cast<std::uint64_t>(event.value) * 256;
+                        if (extendedDelta > kMaxTicks - tick) {
+                            throw std::runtime_error("MLD duration exceeds 20 minutes");
+                        }
+                        tick += extendedDelta;
                     } else if (command >= 0xe0 && command <= 0xea) {
                         event.channel = static_cast<std::uint8_t>(track * 4 + (event.value >> 6));
                         event.value &= 0x3f;
