@@ -3,17 +3,17 @@
 A small C++17 player for DoCoMo MFi (`.mld`) music. It parses MFi tracks and
 renders them to PCM in the application; it does not send MIDI to a synthesizer.
 
-The renderer uses a built-in oscillator-based approximation and the published
-PSMPlayer-style mapping for standard instrument codes. It also decodes the
-G.726 4-bit sampled-audio resources used by the supplied archive. This is not
-an emulation of the original phone sound chip, so timbres can differ from
-PSMPlayer.
+The renderer uses a built-in, family-based FM synthesis experiment and the
+published PSMPlayer-style mapping for standard instrument codes. It also
+decodes the G.726 4-bit sampled-audio resources used by the supplied archive.
+This is not an emulation of the original phone sound chip, so timbres can
+differ from PSMPlayer.
 
 For the archive's second track, the MFi bank/program events select several
 lead, bass and string-family programs, plus percussion on channel 10.
-The software renderer approximates these with band-limited harmonic
-oscillators and synthesized drum sounds; it does not use samples from the
-reference recording. A comparison with the provided “Virus Busting” MP3 found
+The software renderer approximates these with distinct FM patches and
+synthesized drum sounds; it does not use samples from the reference recording.
+A comparison with the provided “Virus Busting” MP3 found
 the same approximate note timing after a start offset of about 0.6 seconds.
 The recording is polyphonic, so individual instrument envelopes and exact
 patches could not be determined reliably from it.

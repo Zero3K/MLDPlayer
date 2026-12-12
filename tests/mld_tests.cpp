@@ -155,6 +155,8 @@ int main(int argc, char** argv) {
 
     const auto wave = mld::render(song);
     const auto loopingWave = mld::render(song, true);
+    require(wave.stereoSamples == mld::render(song).stereoSamples,
+            "FM rendering is not deterministic");
     require(loopingWave.stereoSamples.size() == 2 * 2756,
             "loop render does not end at the loop marker");
     require(loopingWave.stereoSamples[0] != 0,
@@ -205,6 +207,9 @@ int main(int argc, char** argv) {
                         [](std::int16_t sample) { return sample != 0; }),
             "mapped lead rendered as silence");
     require(level(lead) < level(wave), "lead mix level was not reduced");
+    const auto organ = mld::render(mld::parse(fixture(true, 0, 2)));
+    require(organ.stereoSamples != wave.stereoSamples,
+            "FM patch family did not change the rendered timbre");
     const auto modulatedWave = mld::render(modulated);
     require(modulatedWave.stereoSamples != wave.stereoSamples,
             "modulation did not change a held note's rendered pitch");

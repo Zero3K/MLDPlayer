@@ -126,64 +126,54 @@ double secondsAt(std::uint64_t tick, const std::vector<TempoPoint>& points) {
     return seconds;
 }
 
-double envelope(double t, double duration, std::uint8_t instrument) {
-    const double attack = std::min(0.012, duration * 0.25);
-    if (t < attack) return attack > 0.0 ? t / attack : 1.0;
-    const double release = (instrument >= 48 && instrument <= 55) ? 0.18 : 0.06;
-    if (t > duration) return std::max(0.0, 1.0 - (t - duration) / release);
-    if (instrument == 8 || instrument == 9 || instrument == 10 ||
-        instrument == 11 || instrument == 14 || instrument == 15) {
-        return std::exp(-2.2 * (t - attack) / std::max(0.1, duration));
+struct SynthPatch {
+    double ratio;
+    double index;
+    double indexDecay;
+    double attack;
+    double decay;
+    double sustain;
+    double release;
+};
+
+SynthPatch patchFor(std::uint8_t instrument) {
+    switch (instrument / 8) {
+    case 0: return {1.41, 2.8, 6.5, 0.004, 0.72, 0.12, 0.19};
+    case 1: return {2.00, 3.5, 9.0, 0.002, 0.48, 0.04, 0.13};
+    case 2: return {1.00, 0.55, 0.5, 0.008, 0.15, 0.78, 0.07};
+    case 3: return {2.00, 2.9, 7.0, 0.002, 0.45, 0.08, 0.12};
+    case 4: return {1.00, 1.7, 4.5, 0.004, 0.22, 0.45, 0.09};
+    case 5: return {1.00, 0.42, 0.35, 0.09, 0.40, 0.80, 0.20};
+    case 6: return {1.50, 0.58, 0.5, 0.055, 0.30, 0.76, 0.19};
+    case 7: return {1.00, 2.0, 3.0, 0.025, 0.30, 0.64, 0.10};
+    case 8: return {2.00, 1.25, 1.8, 0.020, 0.22, 0.70, 0.10};
+    case 9: return {2.00, 0.72, 0.8, 0.025, 0.18, 0.74, 0.08};
+    case 10: return {1.00, 1.65, 2.3, 0.003, 0.18, 0.80, 0.07};
+    case 11: return {1.00, 0.38, 0.25, 0.11, 0.42, 0.68, 0.22};
+    case 12: return {1.41, 1.5, 1.5, 0.01, 0.35, 0.52, 0.16};
+    case 13: return {1.50, 1.15, 2.2, 0.008, 0.28, 0.56, 0.12};
+    case 14: return {2.00, 2.4, 5.0, 0.002, 0.32, 0.18, 0.10};
+    default: return {0.50, 0.85, 0.9, 0.015, 0.45, 0.50, 0.16};
     }
-    return 1.0;
 }
 
-double waveform(double phase, std::uint8_t instrument, double elapsed) {
-    const double sine = std::sin(phase);
-    if (instrument >= 8 && instrument <= 15) {
-        const double partial = std::sin(phase * 2.0) * std::exp(-elapsed * 5.0);
-        return 0.68 * sine + 0.32 * partial;
-    }
-    if (instrument >= 24 && instrument <= 31) {
-        return 0.74 * sine + 0.18 * std::sin(phase * 2.0) +
-               0.08 * std::sin(phase * 3.0);
-    }
-    if ((instrument >= 40 && instrument <= 55) ||
-        (instrument >= 88 && instrument <= 103)) {
-        return 0.62 * sine + 0.25 * std::sin(phase * 2.0) +
-               0.13 * std::sin(phase * 3.0);
-    }
-    if (instrument >= 56 && instrument <= 63) {
-        return 0.58 * sine + 0.29 * std::sin(phase * 2.0) +
-               0.13 * std::sin(phase * 3.0);
-    }
-    return sine;
+double envelope(double t, double duration, const SynthPatch& patch) {
+    const auto levelAt = [&patch](double time) {
+        if (time < patch.attack) return patch.attack > 0.0 ? time / patch.attack : 1.0;
+        if (time < patch.attack + patch.decay) {
+            const double progress = (time - patch.attack) / patch.decay;
+            return 1.0 + (patch.sustain - 1.0) * progress;
+        }
+        return patch.sustain;
+    };
+    if (t <= duration) return levelAt(t);
+    return levelAt(duration) *
+           std::max(0.0, 1.0 - (t - duration) / patch.release);
 }
 
-double leadWave(double phase, double frequency, bool square) {
-    double output = 0.0;
-    double weight = 0.0;
-    for (int harmonic = 1; harmonic <= 15 && harmonic * frequency < kSampleRate / 2.0;
-         ++harmonic) {
-        if (square && harmonic % 2 == 0) continue;
-        const double amplitude = 1.0 / harmonic;
-        output += amplitude * std::sin(phase * harmonic);
-        weight += amplitude;
-    }
-    return weight > 0.0 ? output / weight : 0.0;
-}
-
-double instrumentWave(double phase, double frequency, std::uint8_t instrument, double elapsed) {
-    switch (instrument) {
-    case 38: return 0.65 * std::sin(phase) +
-                    0.35 * leadWave(phase, frequency, false) * std::exp(-elapsed * 5.0);
-    case 80: return leadWave(phase, frequency, true);
-    case 81: return leadWave(phase, frequency, false);
-    case 87: return 0.6 * leadWave(phase, frequency, false) + 0.4 * std::sin(phase * 0.5);
-    case 90: return 0.6 * std::sin(phase) +
-                    0.4 * leadWave(phase, frequency, true);
-    default: return waveform(phase, instrument, elapsed);
-    }
+double instrumentWave(double phase, const SynthPatch& patch, double elapsed) {
+    const double modulation = patch.index * std::exp(-patch.indexDecay * elapsed);
+    return std::sin(phase + modulation * std::sin(phase * patch.ratio));
 }
 
 double percussionWave(std::uint8_t key, double elapsed, std::uint32_t& random,
@@ -609,6 +599,7 @@ Wave render(const Song& song, bool loop) {
         const double leftGain = std::sqrt(1.0 - pan) * gain;
         const double rightGain = std::sqrt(pan) * gain;
         const auto duration = std::max(0.015, note.durationSeconds);
+        const auto patch = patchFor(note.instrument);
         std::uint32_t random = 0x9e3779b9u ^
             (static_cast<std::uint32_t>(start) * 0x85ebca6bu) ^
             (static_cast<std::uint32_t>(note.channel) * 0xc2b2ae35u) ^ note.key;
@@ -628,7 +619,7 @@ Wave render(const Song& song, bool loop) {
         double phase = 0.0;
         bool phaseIntegrated = false;
         const auto noteEnd = static_cast<std::size_t>(
-            (note.startSeconds + duration + 0.22) * kSampleRate);
+            (note.startSeconds + duration + patch.release) * kSampleRate);
         const auto end = loop ? noteEnd : std::min(frameCount, noteEnd);
         for (auto frame = start; frame < end; ++frame) {
             const double elapsed = static_cast<double>(frame - start) / kSampleRate;
@@ -657,8 +648,8 @@ Wave render(const Song& song, bool loop) {
             }
             const double tone = note.percussion
                 ? percussionWave(note.key, elapsed, random, previousNoise)
-                : instrumentWave(phase, frequency, note.instrument, elapsed);
-            const double env = note.percussion ? 1.0 : envelope(elapsed, duration, note.instrument);
+                : instrumentWave(phase, patch, elapsed);
+            const double env = note.percussion ? 1.0 : envelope(elapsed, duration, patch);
             const double sample = tone * env;
             const auto target = loop ? frame % frameCount : frame;
             mix[target * 2] += sample * leftGain;
